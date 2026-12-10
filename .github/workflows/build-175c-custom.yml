@@ -11,6 +11,9 @@ permissions:
 env:
   IDF_VERSION: v6.0.3
   IDF_COMMIT: 76f5dedd9950a3012fee8fb7d5586df21fc67802
+  IDF_PATH: /home/runner/esp-idf
+  IDF_TOOLS_PATH: /home/runner/.espressif
+  IDF_CCACHE_ENABLE: "1"
 
 jobs:
   build-175c:

@@ -1,0 +1,60 @@
+﻿name: Build 1.75C Custom (CN + Realtime Voice)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [custom-175c-cn]
+
+permissions:
+  contents: read
+
+env:
+  IDF_VERSION: v6.0.3
+  IDF_COMMIT: 76f5dedd9950a3012fee8fb7d5586df21fc67802
+
+jobs:
+  build-175c:
+    name: Build Waveshare S3 1.75C Custom
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: esp32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ccache flex bison gperf ninja-build > /dev/null
+
+      - name: Cache ESP-IDF v6.0.3 (esp32s3)
+        id: idf-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/esp-idf
+            /home/runner/.espressif
+          key: esp-idf-${{ env.IDF_VERSION }}-esp32s3-${{ hashFiles('.github/esp32/setup_idf.sh') }}
+
+      - name: Set up ESP-IDF v6.0.3 (esp32s3 only)
+        run: ../.github/esp32/setup_idf.sh "$IDF_VERSION" "$IDF_COMMIT" "esp32s3"
+
+      - name: Build muse-waveshare-s3-175c custom firmware
+        run: |
+          . /home/runner/esp-idf/export.sh > /dev/null
+          rm -rf build managed_components dependencies.lock
+          idf.py -B build -DIDF_TARGET=esp32s3 -DSDKCONFIG=build/sdkconfig \
+            -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;devices/sdkconfig.muse;devices/sdkconfig.muse-waveshare-s3-175c;devices/sdkconfig.muse-waveshare-s3-175c-custom" \
+            build
+          python3 ../web-flasher/make_manifest.py build "out/muse-waveshare-s3-175c" "Muse Gadget (Waveshare 1.75C Custom CN)"
+          ls -lh out/muse-waveshare-s3-175c/
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: muse-175c-custom-firmware
+          path: esp32/out/muse-waveshare-s3-175c/
+          retention-days: 14

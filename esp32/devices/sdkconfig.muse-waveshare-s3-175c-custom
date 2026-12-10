@@ -1,0 +1,8 @@
+﻿# Custom overlay for Waveshare ESP32-S3-Touch-AMOLED-1.75C:
+# - Simplified Chinese anti-aliased Noto Sans SC font (fixes Chinese boxes/garbled text)
+# - Twemoji color emoji in captions
+# - Realtime voice calls (tap top button to start live spoken call with Muse)
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_CJK_FONT_NOTO=y
+CONFIG_MUSE_EMOJI=y
+CONFIG_MUSE_REALTIME_VOICE=y

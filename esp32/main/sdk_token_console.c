@@ -119,8 +119,69 @@ done:
     return true;
 }
 
+static bool net_command(const char *line) {
+    if (!strcmp(line, "wifi_net?")) {
+        wifi_custom_net_t cfg;
+        wifi_mgr_custom_net_get(&cfg);
+        char ip[16], gw[16], dns[16];
+        wifi_mgr_get_active_net(ip, gw, dns);
+        cJSON *status = cJSON_CreateObject();
+        bool built = status
+            && cJSON_AddBoolToObject(status, "enabled", cfg.enabled)
+            && cJSON_AddStringToObject(status, "gw", cfg.gw)
+            && cJSON_AddStringToObject(status, "dns", cfg.dns)
+            && cJSON_AddStringToObject(status, "dns2", cfg.dns2)
+            && cJSON_AddStringToObject(status, "active_ip", ip)
+            && cJSON_AddStringToObject(status, "active_gw", gw)
+            && cJSON_AddStringToObject(status, "active_dns", dns);
+        char *text = built ? cJSON_PrintUnformatted(status) : NULL;
+        if (text) printf("@wifi_net %s\n", text);
+        else printf("@wifi_net error memory\n");
+        cJSON_free(text);
+        cJSON_Delete(status);
+        fflush(stdout);
+        return true;
+    }
+    const char *prefix = "wifi_net=";
+    if (strncmp(line, prefix, strlen(prefix))) return false;
+    cJSON *root = cJSON_Parse(line + strlen(prefix));
+    const char *result = "error invalid";
+    if (!cJSON_IsObject(root)) goto done;
+    wifi_custom_net_t cfg = {0};
+    const cJSON *off = cJSON_GetObjectItemCaseSensitive(root, "off");
+    const cJSON *en = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+    const cJSON *gw = cJSON_GetObjectItemCaseSensitive(root, "gw");
+    const cJSON *dns = cJSON_GetObjectItemCaseSensitive(root, "dns");
+    const cJSON *dns2 = cJSON_GetObjectItemCaseSensitive(root, "dns2");
+    if (cJSON_IsTrue(off) || cJSON_IsFalse(en)) {
+        cfg.enabled = false;
+    } else {
+        cfg.enabled = true;
+        if (cJSON_IsString(gw)) strlcpy(cfg.gw, gw->valuestring, sizeof(cfg.gw));
+        if (cJSON_IsString(dns)) strlcpy(cfg.dns, dns->valuestring, sizeof(cfg.dns));
+        if (cJSON_IsString(dns2)) strlcpy(cfg.dns2, dns2->valuestring, sizeof(cfg.dns2));
+    }
+    if (!wifi_mgr_custom_net_valid(&cfg)) goto done;
+#if CONFIG_MUSE_ENABLED
+    muse_wifi_net_t mnet = {0};
+    mnet.enabled = cfg.enabled;
+    strlcpy(mnet.gw, cfg.gw, sizeof(mnet.gw));
+    strlcpy(mnet.dns, cfg.dns, sizeof(mnet.dns));
+    strlcpy(mnet.dns2, cfg.dns2, sizeof(mnet.dns2));
+    result = muse_link_wifi_net_set(&mnet) ? "saving" : "error busy";
+#else
+    result = wifi_mgr_custom_net_set(&cfg) ? "saved" : "error storage";
+#endif
+done:
+    cJSON_Delete(root);
+    printf("@wifi_net %s\n", result);
+    fflush(stdout);
+    return true;
+}
+
 bool sdk_token_console_command(const char *line) {
     if (proxy_command(line)) return true;
+    if (net_command(line)) return true;
     if (!strcmp(line, "version")) {
         // The web flasher reads the version back before it says Done.
         printf("@version %s\n", esp_app_get_description()->version);

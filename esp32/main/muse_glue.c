@@ -101,6 +101,7 @@ static const char *TAG = "link.muse";
 #define KEEP_SAVE       BIT2    // remember s_ssid/s_pass first
 #define KEEP_RELOAD     BIT3    // Link may have changed the saved networks
 #define KEEP_PROXY      BIT5    // persist a per-network proxy on the keeper
+#define KEEP_NET        BIT6    // persist custom gateway & DNS on the keeper
 #define KEEP_FORGET     BIT4    // forget the networks marked in s_saved
 
 #define CONNECT_TIMEOUT_MS 20000
@@ -148,6 +149,9 @@ static bool s_proxy_pending;
 static int s_proxy_result;
 static char s_proxy_ssid[MUSE_SSID_MAX + 1];
 EXT_RAM_BSS_ATTR static network_proxy_config_t s_proxy_next;
+static bool s_net_pending;
+static int s_net_result;
+static wifi_custom_net_t s_net_next;
 // Muse changed the saved networks and the keeper hasn't written them yet, so
 // NVS is behind the copies here.
 static volatile bool s_editing;
@@ -380,6 +384,45 @@ static bool op_wifi_proxy_set(const char *ssid, const network_proxy_config_t *pr
     return queued;
 }
 
+static int op_wifi_net_get(muse_wifi_net_t *out) {
+    wifi_custom_net_t cur;
+    wifi_mgr_custom_net_get(&cur);
+    portENTER_CRITICAL(&s_lock);
+    int state = s_net_pending ? 1 : s_net_result;
+    wifi_custom_net_t src = s_net_pending ? s_net_next : cur;
+    portEXIT_CRITICAL(&s_lock);
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        out->enabled = src.enabled;
+        strlcpy(out->gw, src.gw, sizeof(out->gw));
+        strlcpy(out->dns, src.dns, sizeof(out->dns));
+        strlcpy(out->dns2, src.dns2, sizeof(out->dns2));
+    }
+    return state;
+}
+
+static bool op_wifi_net_set(const muse_wifi_net_t *net) {
+    if (!net) return false;
+    wifi_custom_net_t cfg = {0};
+    cfg.enabled = net->enabled;
+    if (cfg.enabled) {
+        strlcpy(cfg.gw, net->gw, sizeof(cfg.gw));
+        strlcpy(cfg.dns, net->dns, sizeof(cfg.dns));
+        strlcpy(cfg.dns2, net->dns2, sizeof(cfg.dns2));
+    }
+    if (!wifi_mgr_custom_net_valid(&cfg)) return false;
+    bool queued = false;
+    portENTER_CRITICAL(&s_lock);
+    if (!s_net_pending) {
+        s_net_next = cfg;
+        s_net_pending = true;
+        queued = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (queued) keeper_kick(KEEP_NET);
+    return queued;
+}
+
 static void op_wifi_forget(const char *ssid) {
     if (!ssid || !ssid[0]) {
         op_wifi_set("", "");
@@ -569,6 +612,8 @@ static const muse_link_ops_t s_ops = {
     .wifi_forget = op_wifi_forget,
     .wifi_proxy_get = op_wifi_proxy_get,
     .wifi_proxy_set = op_wifi_proxy_set,
+    .wifi_net_get = op_wifi_net_get,
+    .wifi_net_set = op_wifi_net_set,
 #if CONFIG_MUSE_SESSION_IMAGE
     .image_ask = session_image_ask,
     .image_status = session_image_status,
@@ -698,6 +743,23 @@ static void save_proxy(int64_t *next_try) {
     printf("@wifi_proxy %s\n", ok ? "saved" : "error storage");
 }
 
+static void save_net(int64_t *next_try) {
+    portENTER_CRITICAL(&s_lock);
+    wifi_custom_net_t next = s_net_next;
+    portEXIT_CRITICAL(&s_lock);
+    bool ok = wifi_mgr_custom_net_set(&next);
+    if (ok && wifi_mgr_is_connected()) {
+        wifi_mgr_disconnect();
+        *next_try = 0;
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_net_result = ok ? 0 : -2;
+    s_net_pending = false;
+    portEXIT_CRITICAL(&s_lock);
+    printf("@wifi_net %s\n", ok ? "saved" : "error storage");
+    fflush(stdout);
+}
+
 static void keeper_task(void *arg) {
     (void)arg;
     xEventGroupWaitBits(s_ready, BIT_LINK | BIT_MUSE, pdFALSE, pdTRUE, portMAX_DELAY);
@@ -729,6 +791,7 @@ static void keeper_task(void *arg) {
             away_backoff = AWAY_MIN_US;
         }
         if (pending & KEEP_PROXY) save_proxy(&next_try);
+        if (pending & KEEP_NET) save_net(&next_try);
         if (pending & KEEP_RELOAD) {
             // Link saves a network it has already joined (provisioning), so
             // don't treat that as a change to rejoin: dropping Wi-Fi mid-setup

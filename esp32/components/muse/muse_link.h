@@ -71,6 +71,13 @@ typedef struct {
 #define MUSE_DEVICE_HOST_MAX 255
 
 typedef struct {
+    bool enabled;
+    char gw[16];     /* custom IPv4 gateway, e.g. "192.168.5.222", or "" for DHCP */
+    char dns[16];    /* primary IPv4 DNS, e.g. "192.168.5.222", or "" for DHCP */
+    char dns2[16];   /* optional backup IPv4 DNS, or "" */
+} muse_wifi_net_t;
+
+typedef struct {
     void (*wifi_status)(muse_wifi_status_t *out);
     void (*wifi_apply)(void);                     /* on/off or credentials changed */
     void (*wifi_get)(char *ssid, char *pass);     /* MUSE_SSID_MAX+1 / MUSE_PASS_MAX+1; pass may be NULL */
@@ -126,6 +133,8 @@ typedef struct {
     int (*wifi_saved)(muse_wifi_saved_t *out, int max);   /* most recently joined first */
     int (*wifi_proxy_get)(const char *ssid, network_proxy_config_t *out);
     bool (*wifi_proxy_set)(const char *ssid, const network_proxy_config_t *proxy);
+    int (*wifi_net_get)(muse_wifi_net_t *out);
+    bool (*wifi_net_set)(const muse_wifi_net_t *net);
     void (*wifi_forget)(const char *ssid);        /* one saved network; empty forgets them all */
     /* Developer > Tests > Ask Muse for an image (main/session_image.h); NULL
      * where the gadget has no such test. From the LVGL task. */
@@ -245,3 +254,8 @@ void muse_link_ble_apply(void);
  * Set queues a write on Link's internal-stack keeper; get polls its result. */
 int muse_link_wifi_proxy_get(const char *ssid, network_proxy_config_t *out);
 bool muse_link_wifi_proxy_set(const char *ssid, const network_proxy_config_t *proxy);
+
+/* Custom IPv4 gateway & DNS override (NVS-persisted, applied on GOT_IP).
+ * State: 0 saved, 1 saving, -2 last save failed. */
+int muse_link_wifi_net_get(muse_wifi_net_t *out);
+bool muse_link_wifi_net_set(const muse_wifi_net_t *net);

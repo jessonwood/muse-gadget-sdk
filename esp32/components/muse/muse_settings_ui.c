@@ -233,6 +233,10 @@ static char s_proxy_ssid[MUSE_SSID_MAX + 1];
 static network_proxy_config_t s_proxy_edit;
 static lv_obj_t *s_proxy_mode, *s_proxy_host, *s_proxy_port, *s_proxy_user, *s_proxy_pass, *s_proxy_status;
 static bool s_proxy_saving;
+static lv_obj_t *s_net, *s_wifi_net_val;
+static muse_wifi_net_t s_net_edit;
+static lv_obj_t *s_net_mode, *s_net_gw, *s_net_dns, *s_net_dns2, *s_net_status;
+static bool s_net_saving;
 #if CONFIG_MUSE_UI_THEME
 static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearance_status;
 #endif
@@ -944,7 +948,7 @@ static void drop(lv_obj_t *p)
     forget_controls(p);   /* the bench's named controls never point into a freed page */
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_proxy, &s_net,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -971,7 +975,7 @@ static void drop_all_but(lv_obj_t *keep)
 {
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
-                                 &s_facep, &s_proxy,
+                                 &s_facep, &s_proxy, &s_net,
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -1036,6 +1040,10 @@ static void go_back(void)
     } else if (s_current == s_proxy) {
         lv_obj_t *prev = s_proxy;
         network_proxy_wipe(&s_proxy_edit, sizeof(s_proxy_edit));
+        show(s_wifi);
+        drop(prev);
+    } else if (s_current == s_net) {
+        lv_obj_t *prev = s_net;
         show(s_wifi);
         drop(prev);
     } else if (s_page && s_page->parent && s_current == *s_page->obj) {
@@ -1473,6 +1481,79 @@ static void tick_proxy(void) {
     }
 }
 
+static bool ipv4_str_valid(const char *s) {
+    if (!s || !s[0]) return false;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    char extra = 0;
+    if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if ((a == 0 && b == 0 && c == 0 && d == 0) || (a == 255 && b == 255 && c == 255 && d == 255)) return false;
+    char canon[16];
+    snprintf(canon, sizeof(canon), "%u.%u.%u.%u", a, b, c, d);
+    return strcmp(s, canon) == 0;
+}
+
+static void net_gw_done(const char *text) { strlcpy(s_net_edit.gw, text, sizeof(s_net_edit.gw)); }
+static void net_dns_done(const char *text) { strlcpy(s_net_edit.dns, text, sizeof(s_net_edit.dns)); }
+static void net_dns2_done(const char *text) { strlcpy(s_net_edit.dns2, text, sizeof(s_net_edit.dns2)); }
+
+static void on_net_mode(lv_event_t *e) {
+    (void)e;
+    s_net_edit.enabled = !s_net_edit.enabled;
+}
+
+static void on_net_field(lv_event_t *e) {
+    int field = (int)(intptr_t)lv_event_get_user_data(e);
+    if (field == 0) open_text("Gateway IP", s_net_edit.gw, false, 15, "e.g. 192.168.5.222", net_gw_done, s_net);
+    if (field == 1) open_text("Primary DNS", s_net_edit.dns, false, 15, "e.g. 192.168.5.222", net_dns_done, s_net);
+    if (field == 2) open_text("Backup DNS", s_net_edit.dns2, false, 15, "Optional", net_dns2_done, s_net);
+}
+
+static void on_net_save(lv_event_t *e) {
+    (void)e;
+    if (s_net_edit.enabled) {
+        if ((!s_net_edit.gw[0] && !s_net_edit.dns[0])
+            || (s_net_edit.gw[0] && !ipv4_str_valid(s_net_edit.gw))
+            || (s_net_edit.dns[0] && !ipv4_str_valid(s_net_edit.dns))
+            || (s_net_edit.dns2[0] && !ipv4_str_valid(s_net_edit.dns2))) {
+            set_text(s_net_status, "Enter valid IPv4 address(es)");
+            return;
+        }
+    }
+    s_net_saving = muse_link_wifi_net_set(&s_net_edit);
+    set_text(s_net_status, s_net_saving ? "Saving..." : "Busy; try again");
+}
+
+static void on_wifi_net(lv_event_t *e) {
+    (void)e;
+    muse_link_wifi_net_get(&s_net_edit);
+    s_net_saving = false;
+    lv_obj_t *list;
+    s_net = page(s_tile, "GATEWAY & DNS", true, &list);
+    row(list, NULL, "Mode", &s_net_mode, on_net_mode, NULL);
+    row(list, NULL, "Gateway", &s_net_gw, on_net_field, (void *)0);
+    row(list, NULL, "Primary DNS", &s_net_dns, on_net_field, (void *)1);
+    row(list, NULL, "Backup DNS", &s_net_dns2, on_net_field, (void *)2);
+    button(list, "Save", COLOR_ACCENT, on_net_save, NULL);
+    s_net_status = note(list, "Override DHCP gateway and DNS (e.g. side router).");
+    show(s_net);
+}
+
+static void tick_net(void) {
+    set_text(s_net_mode, s_net_edit.enabled ? "Manual" : "Auto (DHCP)");
+    set_text(s_net_gw, s_net_edit.gw[0] ? s_net_edit.gw : "Auto");
+    set_text(s_net_dns, s_net_edit.dns[0] ? s_net_edit.dns : (s_net_edit.gw[0] ? s_net_edit.gw : "Auto"));
+    set_text(s_net_dns2, s_net_edit.dns2[0] ? s_net_edit.dns2 : "None");
+    if (s_net_saving) {
+        muse_wifi_net_t check;
+        int state = muse_link_wifi_net_get(&check);
+        if (state != 1) {
+            s_net_saving = false;
+            set_text(s_net_status, state == 0 ? "Saved; reconnecting" : "Save failed; try again");
+        }
+    }
+}
+
 static void rebuild_saved_list(void)
 {
     muse_wifi_saved_t saved[MUSE_WIFI_SAVED_MAX];
@@ -1573,6 +1654,7 @@ static void build_wifi_page(lv_obj_t *tile)
     s_wifi_status = note(list, "");
 
     s_wifi_saved = column(list);
+    row(list, NULL, "Gateway & DNS", &s_wifi_net_val, on_wifi_net, NULL);
     s_wifi_scan_btn = button(list, LV_SYMBOL_REFRESH "  Scan for networks", COLOR_ACCENT, on_wifi_scan, &s_wifi_scan_lbl);
     s_wifi_list = column(list);
 
@@ -1630,6 +1712,12 @@ static void tick_wifi(void)
     set_text(s_wifi_scan_lbl, muse_wifi_scanning() ? "Scanning..." : LV_SYMBOL_REFRESH "  Scan for networks");
     rebuild_saved_list();
     tick_saved_list(&w);
+    if (s_wifi_net_val) {
+        muse_wifi_net_t net;
+        muse_link_wifi_net_get(&net);
+        const char *nv = !net.enabled ? "Auto" : (net.dns[0] ? net.dns : net.gw);
+        set_text(s_wifi_net_val, nv && nv[0] ? nv : "Auto");
+    }
     /* The scan found one: join it now rather than at the next look. */
     if (rebuild_scan_list() && w.state == MUSE_WIFI_NOT_NEARBY) {
         muse_wifi_apply();
@@ -3804,6 +3892,8 @@ void muse_settings_ui_tick(bool visible)
 #endif
     } else if (s_current == s_proxy) {
         tick_proxy();
+    } else if (s_current == s_net) {
+        tick_net();
     } else if (s_current == s_wifi) {
         tick_wifi();
     } else if (s_current == s_hatch) {

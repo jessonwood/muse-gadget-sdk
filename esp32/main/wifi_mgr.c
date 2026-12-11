@@ -18,6 +18,7 @@
 #include "wifi_known.h"
 #include "network_proxy_tls.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdatomic.h>
@@ -27,6 +28,7 @@
 #include "esp_netif.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #include "soc/soc_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -59,6 +61,117 @@ static bool s_connecting = false;        // true during initial wifi_mgr_connect
 // The network wifi_mgr_connect() is joining, for status screens.
 static portMUX_TYPE s_join_lock = portMUX_INITIALIZER_UNLOCKED;
 static char s_join_ssid[33];
+static portMUX_TYPE s_net_lock = portMUX_INITIALIZER_UNLOCKED;
+static wifi_custom_net_t s_custom_net;
+
+static bool parse_ipv4_strict(const char *s, esp_ip4_addr_t *out) {
+    if (!s || !s[0]) return false;
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    char extra = 0;
+    if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4) return false;
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    char canonical[16];
+    snprintf(canonical, sizeof(canonical), "%u.%u.%u.%u", a, b, c, d);
+    if (strcmp(s, canonical) != 0) return false;
+    esp_ip4_addr_t ip = {0};
+    if (esp_netif_str_to_ip4(canonical, &ip) != ESP_OK) return false;
+    if (ip.addr == 0 || ip.addr == 0xFFFFFFFFU) return false;
+    if (out) *out = ip;
+    return true;
+}
+
+bool wifi_mgr_custom_net_valid(const wifi_custom_net_t *cfg) {
+    if (!cfg) return false;
+    if (!cfg->enabled) return true;
+    if (!cfg->gw[0] && !cfg->dns[0]) return false;
+    if (cfg->gw[0] && !parse_ipv4_strict(cfg->gw, NULL)) return false;
+    if (cfg->dns[0] && !parse_ipv4_strict(cfg->dns, NULL)) return false;
+    if (cfg->dns2[0] && !parse_ipv4_strict(cfg->dns2, NULL)) return false;
+    return true;
+}
+
+static void load_custom_net_from_nvs(void) {
+    wifi_custom_net_t cfg = {0};
+    nvs_handle_t h;
+    if (nvs_open("wifi_net", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t en = 0;
+        if (nvs_get_u8(h, "en", &en) == ESP_OK) cfg.enabled = en != 0;
+        size_t len = sizeof(cfg.gw);
+        if (nvs_get_str(h, "gw", cfg.gw, &len) != ESP_OK) cfg.gw[0] = '\0';
+        len = sizeof(cfg.dns);
+        if (nvs_get_str(h, "dns", cfg.dns, &len) != ESP_OK) cfg.dns[0] = '\0';
+        len = sizeof(cfg.dns2);
+        if (nvs_get_str(h, "dns2", cfg.dns2, &len) != ESP_OK) cfg.dns2[0] = '\0';
+        nvs_close(h);
+    }
+    if (!wifi_mgr_custom_net_valid(&cfg)) memset(&cfg, 0, sizeof(cfg));
+    portENTER_CRITICAL(&s_net_lock);
+    s_custom_net = cfg;
+    portEXIT_CRITICAL(&s_net_lock);
+    if (cfg.enabled) {
+        ESP_LOGI(TAG, "loaded custom net: gw=%s dns=%s dns2=%s",
+                 cfg.gw[0] ? cfg.gw : "(dhcp)", cfg.dns[0] ? cfg.dns : "(auto)",
+                 cfg.dns2[0] ? cfg.dns2 : "(none)");
+    }
+}
+
+void wifi_mgr_custom_net_get(wifi_custom_net_t *out) {
+    if (!out) return;
+    portENTER_CRITICAL(&s_net_lock);
+    *out = s_custom_net;
+    portEXIT_CRITICAL(&s_net_lock);
+}
+
+bool wifi_mgr_custom_net_set(const wifi_custom_net_t *cfg) {
+    if (!wifi_mgr_custom_net_valid(cfg)) return false;
+    wifi_custom_net_t clean = {0};
+    clean.enabled = cfg->enabled;
+    if (clean.enabled) {
+        strlcpy(clean.gw, cfg->gw, sizeof(clean.gw));
+        strlcpy(clean.dns, cfg->dns, sizeof(clean.dns));
+        strlcpy(clean.dns2, cfg->dns2, sizeof(clean.dns2));
+    }
+    nvs_handle_t h;
+    if (nvs_open("wifi_net", NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_set_u8(h, "en", clean.enabled ? 1 : 0);
+    if (err == ESP_OK) err = nvs_set_str(h, "gw", clean.gw);
+    if (err == ESP_OK) err = nvs_set_str(h, "dns", clean.dns);
+    if (err == ESP_OK) err = nvs_set_str(h, "dns2", clean.dns2);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err != ESP_OK) return false;
+    portENTER_CRITICAL(&s_net_lock);
+    s_custom_net = clean;
+    portEXIT_CRITICAL(&s_net_lock);
+    ESP_LOGI(TAG, "saved custom net: enabled=%d gw=%s dns=%s dns2=%s",
+             clean.enabled, clean.gw, clean.dns, clean.dns2);
+    return true;
+}
+
+void wifi_mgr_get_active_net(char ip[16], char gw[16], char dns[16]) {
+    if (ip) ip[0] = '\0';
+    if (gw) gw[0] = '\0';
+    if (dns) dns[0] = '\0';
+    if (!s_sta_netif) return;
+    esp_netif_ip_info_t info = {0};
+    if (esp_netif_get_ip_info(s_sta_netif, &info) == ESP_OK) {
+        if (ip && info.ip.addr) snprintf(ip, 16, IPSTR, IP2STR(&info.ip));
+        if (gw && info.gw.addr) snprintf(gw, 16, IPSTR, IP2STR(&info.gw));
+    }
+    esp_netif_dns_info_t d = {0};
+    if (dns && esp_netif_get_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &d) == ESP_OK
+        && d.ip.type == ESP_IPADDR_TYPE_V4 && d.ip.u_addr.ip4.addr) {
+        snprintf(dns, 16, IPSTR, IP2STR(&d.ip.u_addr.ip4));
+    }
+}
+
+static void ensure_dhcpc_started(void) {
+    if (!s_sta_netif) return;
+    esp_netif_dhcp_status_t st = ESP_NETIF_DHCP_INIT;
+    if (esp_netif_dhcpc_get_status(s_sta_netif, &st) == ESP_OK && st != ESP_NETIF_DHCP_STARTED) {
+        esp_netif_dhcpc_start(s_sta_netif);
+    }
+}
 static bool s_keep_connected = false;    // true once we've ever had a successful association
 static atomic_bool s_connect_pending = ATOMIC_VAR_INIT(false);
 // wifi_mgr_scan() is inside the driver's blocking scan (wifi_mgr_cancel_join()).
@@ -384,6 +497,7 @@ static void event_handler(void *arg, esp_event_base_t base,
 
         xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_GOT_IP);
         atomic_store(&s_sta_idle, true);
+        ensure_dhcpc_started();
         const wifi_event_sta_disconnected_t *event =
             (const wifi_event_sta_disconnected_t *)data;
         ESP_LOGW(TAG, "disconnected reason=%u", event ? event->reason : 0u);
@@ -416,7 +530,60 @@ static void event_handler(void *arg, esp_event_base_t base,
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *ev = (ip_event_got_ip_t *)data;
-        ESP_LOGI(TAG, "got IP " IPSTR, IP2STR(&ev->ip_info.ip));
+        wifi_custom_net_t net;
+        wifi_mgr_custom_net_get(&net);
+        if (net.enabled && s_sta_netif) {
+            esp_ip4_addr_t want_gw = {0}, want_dns = {0}, want_dns2 = {0};
+            bool has_gw = parse_ipv4_strict(net.gw, &want_gw);
+            bool has_dns = parse_ipv4_strict(net.dns, &want_dns);
+            bool has_dns2 = parse_ipv4_strict(net.dns2, &want_dns2);
+            if (!has_dns && has_gw) {
+                want_dns = want_gw;
+                has_dns = true;
+            }
+            if (has_gw && ev->ip_info.gw.addr != want_gw.addr) {
+                if ((want_gw.addr & ev->ip_info.netmask.addr) == (ev->ip_info.ip.addr & ev->ip_info.netmask.addr)) {
+                    esp_netif_ip_info_t info = ev->ip_info;
+                    info.gw = want_gw;
+                    esp_netif_dhcpc_stop(s_sta_netif);
+                    if (esp_netif_set_ip_info(s_sta_netif, &info) == ESP_OK) {
+                        if (has_dns) {
+                            esp_netif_dns_info_t d = {0};
+                            d.ip.type = ESP_IPADDR_TYPE_V4;
+                            d.ip.u_addr.ip4 = want_dns;
+                            esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &d);
+                        }
+                        if (has_dns2) {
+                            esp_netif_dns_info_t d2 = {0};
+                            d2.ip.type = ESP_IPADDR_TYPE_V4;
+                            d2.ip.u_addr.ip4 = want_dns2;
+                            esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_BACKUP, &d2);
+                        }
+                        ESP_LOGI(TAG, "custom gateway applied: " IPSTR, IP2STR(&want_gw));
+                        return;
+                    }
+                    ensure_dhcpc_started();
+                } else {
+                    ESP_LOGW(TAG, "custom gateway " IPSTR " outside subnet of " IPSTR "; keeping DHCP",
+                             IP2STR(&want_gw), IP2STR(&ev->ip_info.ip));
+                }
+            }
+            if (has_dns) {
+                esp_netif_dns_info_t d = {0};
+                d.ip.type = ESP_IPADDR_TYPE_V4;
+                d.ip.u_addr.ip4 = want_dns;
+                esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_MAIN, &d);
+                if (has_dns2) {
+                    esp_netif_dns_info_t d2 = {0};
+                    d2.ip.type = ESP_IPADDR_TYPE_V4;
+                    d2.ip.u_addr.ip4 = want_dns2;
+                    esp_netif_set_dns_info(s_sta_netif, ESP_NETIF_DNS_BACKUP, &d2);
+                }
+                ESP_LOGI(TAG, "custom net active: ip=" IPSTR " gw=" IPSTR " dns=" IPSTR,
+                         IP2STR(&ev->ip_info.ip), IP2STR(&ev->ip_info.gw), IP2STR(&want_dns));
+            }
+        }
+        ESP_LOGI(TAG, "got IP " IPSTR " gw " IPSTR, IP2STR(&ev->ip_info.ip), IP2STR(&ev->ip_info.gw));
         cache_connected_ap();
         atomic_store(&s_got_ip_us, esp_timer_get_time());
         if (!s_has_ip) {
@@ -444,6 +611,7 @@ void wifi_mgr_init(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     s_sta_netif = esp_netif_create_default_wifi_sta();
+    load_custom_net_from_nvs();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -646,6 +814,7 @@ bool wifi_mgr_connect(const char *ssid, const char *password, wifi_known_auth_t 
         goto done;
     }
     atomic_store(&s_sta_idle, false);
+    ensure_dhcpc_started();
     err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "wifi connect start failed: %s", esp_err_to_name(err));

@@ -127,3 +127,17 @@ wifi_known_auth_t wifi_mgr_network_auth(const char *ssid);
 // The kind the cached scan list (the one the pickers show) gives ssid, with no
 // scan of its own: unknown if it isn't listed.
 wifi_known_auth_t wifi_mgr_listed_network_auth(const char *ssid);
+
+// Custom IPv4 gateway & DNS override persisted in NVS ("wifi_net").
+// Keeps DHCP-leased IP/netmask, overrides gateway (if same subnet) and DNS.
+typedef struct {
+    bool enabled;
+    char gw[16];
+    char dns[16];
+    char dns2[16];
+} wifi_custom_net_t;
+
+bool wifi_mgr_custom_net_valid(const wifi_custom_net_t *cfg);
+void wifi_mgr_custom_net_get(wifi_custom_net_t *out);
+bool wifi_mgr_custom_net_set(const wifi_custom_net_t *cfg);
+void wifi_mgr_get_active_net(char ip[16], char gw[16], char dns[16]);

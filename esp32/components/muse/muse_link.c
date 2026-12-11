@@ -519,3 +519,14 @@ bool muse_link_wifi_proxy_set(const char *ssid, const network_proxy_config_t *pr
 {
     return s_ops && s_ops->wifi_proxy_set && s_ops->wifi_proxy_set(ssid, proxy);
 }
+
+int muse_link_wifi_net_get(muse_wifi_net_t *out)
+{
+    if (out) memset(out, 0, sizeof(*out));
+    return s_ops && s_ops->wifi_net_get ? s_ops->wifi_net_get(out) : 0;
+}
+
+bool muse_link_wifi_net_set(const muse_wifi_net_t *net)
+{
+    return s_ops && s_ops->wifi_net_set && s_ops->wifi_net_set(net);
+}

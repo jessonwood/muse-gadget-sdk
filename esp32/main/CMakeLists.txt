@@ -26,6 +26,8 @@ set(GADGET_SRCS
     "fast_gcm.c"
     "wifi_mgr.c"
     "wifi_known.c"
+    "sntp_sync.c"
+    "muse_weather.c"
     "identity.c"
     "token_fp.c"
     "config_store.c"

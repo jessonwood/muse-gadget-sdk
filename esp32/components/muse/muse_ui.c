@@ -63,6 +63,7 @@
 #include "muse_console.h"
 #include "muse_lang.h"
 #include "muse_link.h"
+#include "muse_watchface.h"
 #include "muse_mem.h"
 #include "muse_menu.h"
 #if CONFIG_MUSE_MIRROR
@@ -2142,6 +2143,8 @@ static void build_screen(void)
         lv_obj_add_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_name_lbl, LV_OBJ_FLAG_HIDDEN);
         muse_home_build(face, &s_hg);
+    } else if (!s_small && s_w >= 360) {
+        muse_watchface_build(face, s_w, s_h, caption_font());
     }
     /* Muse's status shows only in the state label (update_status): a face
      * without it doesn't wake for an approval. */
@@ -3842,6 +3845,40 @@ static void update_status(muse_mode_t mode, float now)
         set_full_reply(s_caption_shown && (mode == MUSE_MODE_THINKING || mode == MUSE_MODE_SPEAKING));
     }
 #endif
+    if (!s_home && !s_small && s_w >= 360) {
+        static bool s_wf_active = false;
+        static int s_wf_sx = 0, s_wf_sy = 0;
+        bool caption_up = (s_answer >= 0) ||
+            (s_caption_lbl && !lv_obj_has_flag(s_caption_lbl, LV_OBJ_FLAG_HIDDEN) &&
+             lv_label_get_text(s_caption_lbl)[0] != '\0');
+        bool allow_wf = mode == MUSE_MODE_IDLE && !caption_up && !muse_voice_in_call() &&
+                        muse_link_token_stored() && !muse_link_prompt_armed() && !face_bg_up();
+        muse_power_t pw = muse_state_power();
+        bool usb_on = (pw.battery_pct < 0) || pw.charging;
+        int av_px = 0, av_y = 0, sx = 0, sy = 0;
+        bool wf = muse_watchface_tick(allow_wf, usb_on, &av_px, &av_y, &sx, &sy);
+        if (wf != s_wf_active) {
+            s_wf_active = wf;
+            if (s_state_lbl) lv_obj_set_flag(s_state_lbl, LV_OBJ_FLAG_HIDDEN, wf);
+            if (s_name_lbl && wf) lv_obj_add_flag(s_name_lbl, LV_OBJ_FLAG_HIDDEN);
+            if (s_ring) lv_obj_set_flag(s_ring, LV_OBJ_FLAG_HIDDEN, wf);
+            if (wf) {
+                s_wf_sx = sx;
+                s_wf_sy = sy;
+                move_muse(av_px, av_y + sy);
+            } else {
+                s_wf_sx = 0;
+                s_wf_sy = 0;
+                if (s_answer < 0) {
+                    move_muse(s_canvas_px, s_big_y);
+                }
+            }
+        } else if (wf && (sx != s_wf_sx || sy != s_wf_sy)) {
+            s_wf_sx = sx;
+            s_wf_sy = sy;
+            lv_obj_align(s_canvas, LV_ALIGN_CENTER, sx, av_y + sy);
+        }
+    }
     update_power(now);
 }
 

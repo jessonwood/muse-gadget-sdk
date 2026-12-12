@@ -62,6 +62,7 @@
 #include "muse_home.h"
 #include "muse_vol_show.h"
 #include "muse_voice.h"
+#include "muse_watchface.h"
 #include "muse_wakeword_glue.h"
 #include "muse_wifi.h"
 #include "network_proxy.h"
@@ -243,6 +244,9 @@ static lv_obj_t *s_appearance,*s_appearance_mode,*s_home_appearance,*s_appearanc
 static lv_obj_t *s_home, *s_wifi, *s_hatch, *s_ble, *s_sound, *s_sleep, *s_battery, *s_power, *s_text;
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static lv_obj_t *s_weather, *s_weatherxm;
+#else
+static lv_obj_t *s_weather_net, *s_home_weather_net;
+static lv_obj_t *s_wnet_city, *s_wnet_cur, *s_wnet_loc, *s_wnet_status;
 #endif
 #if CONFIG_MUSE_AVATAR_SYNC
 static lv_obj_t *s_avatar, *s_avatar_source, *s_avatar_status, *s_home_avatar, *s_avatar_refresh;
@@ -949,6 +953,9 @@ static void drop(lv_obj_t *p)
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy, &s_net,
+#if !CONFIG_MUSE_BOARD_WXM_WG1200
+                                 &s_weather_net,
+#endif
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -976,6 +983,9 @@ static void drop_all_but(lv_obj_t *keep)
     lv_obj_t **const pages[] = { &s_wifi, &s_hatch, &s_ble, &s_sound, &s_sleep, &s_battery, &s_power, &s_text,
                                  &s_talk, &s_aboutp, &s_dev, &s_tests, &s_vib, &s_passp, &s_pass_lockp,
                                  &s_facep, &s_proxy, &s_net,
+#if !CONFIG_MUSE_BOARD_WXM_WG1200
+                                 &s_weather_net,
+#endif
 #if CONFIG_MUSE_UI_THEME
                                  &s_appearance,
 #endif
@@ -3550,6 +3560,71 @@ static const page_t ABOUT = { &s_aboutp, build_about_page, NULL };
 #if CONFIG_MUSE_BOARD_WXM_WG1200
 static const page_t WEATHER = { &s_weather, build_weather_page, NULL };
 static const page_t WEATHERXM = { &s_weatherxm, build_weatherxm_page, NULL };
+#else
+static void on_wnet_city_done(const char *text)
+{
+    muse_link_weather_set_city(text ? text : "");
+}
+
+static void on_wnet_city(lv_event_t *e)
+{
+    (void)e;
+    muse_weather_info_t w;
+    muse_link_weather_get(&w);
+    open_text("City name", w.config_city, false, sizeof(w.config_city) - 1,
+              "e.g. Shanghai (empty=Auto)", on_wnet_city_done, s_weather_net);
+}
+
+static void on_wnet_refresh(lv_event_t *e)
+{
+    (void)e;
+    muse_link_weather_refresh();
+}
+
+static void on_wnet_auto(lv_event_t *e)
+{
+    (void)e;
+    muse_link_weather_set_city("");
+}
+
+static void build_weather_net_page(lv_obj_t *tile)
+{
+    lv_obj_t *list;
+    s_weather_net = page(tile, "Weather", true, &list);
+    row(list, LV_SYMBOL_EDIT, "City", &s_wnet_city, on_wnet_city, NULL);
+    s_wnet_cur = info_row(list, "Current");
+    lv_obj_set_style_text_font(s_wnet_cur, muse_watchface_cjk_font(), 0);
+    s_wnet_loc = info_row(list, "Coords");
+    button(list, LV_SYMBOL_REFRESH "  Refresh now", COLOR_ACCENT, on_wnet_refresh, NULL);
+    button(list, "Use Auto (IP)", 0x2a2444, on_wnet_auto, NULL);
+    s_wnet_status = note(list, "Open-Meteo weather. Enter English/Pinyin city name (e.g. Shanghai).");
+}
+
+static void tick_weather_net(void)
+{
+    muse_weather_info_t w;
+    muse_link_weather_get(&w);
+    set_text(s_wnet_city, w.config_city[0] ? w.config_city : "Auto (IP)");
+    char buf[96];
+    if (w.valid) {
+        snprintf(buf, sizeof(buf), "%.1f°C %s %s",
+                 (double)w.temp_c, muse_weather_code_zh(w.weather_code), w.city[0] ? w.city : "");
+        set_text(s_wnet_cur, buf);
+    } else {
+        set_text(s_wnet_cur, w.fetching ? "Updating..." : "--");
+    }
+    if (w.has_coords) {
+        snprintf(buf, sizeof(buf), "%.3f, %.3f", w.lat, w.lon);
+        set_text(s_wnet_loc, buf);
+    } else {
+        set_text(s_wnet_loc, "--");
+    }
+    if (w.status[0]) {
+        set_text(s_wnet_status, w.status);
+    }
+}
+
+static const page_t WEATHER_NET = { &s_weather_net, build_weather_net_page, NULL };
 #endif
 
 #if CONFIG_MUSE_VIDEO
@@ -3601,6 +3676,8 @@ static void build_home(lv_obj_t *tile)
 #if CONFIG_MUSE_BOARD_WXM_WG1200
     row(list, LV_SYMBOL_EYE_OPEN, "Weather", &s_home_weather, on_nav, (void *)&WEATHER);
     row(list, LV_SYMBOL_POWER, "WeatherXM", &s_home_weatherxm, on_nav, (void *)&WEATHERXM);
+#else
+    row(list, LV_SYMBOL_GPS, "Weather", &s_home_weather_net, on_nav, (void *)&WEATHER_NET);
 #endif
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
     if (muse_call_supported()) {
@@ -3756,6 +3833,17 @@ static void tick_home(void)
         set_text(s_home_weather, st.sx1262_detected ? "Listening" : "Init");
     }
     set_text(s_home_weatherxm, "Dual-Boot");
+#else
+    if (s_home_weather_net) {
+        muse_weather_info_t wi;
+        muse_link_weather_get(&wi);
+        if (wi.valid) {
+            snprintf(buf, sizeof(buf), "%d°C", (int)lroundf(wi.temp_c));
+            set_text(s_home_weather_net, buf);
+        } else {
+            set_text(s_home_weather_net, wi.config_city[0] ? wi.config_city : "Auto");
+        }
+    }
 #endif
 
 #if CONFIG_MUSE_GADGET_BLE_LIVE_CALL
@@ -3894,6 +3982,10 @@ void muse_settings_ui_tick(bool visible)
         tick_proxy();
     } else if (s_current == s_net) {
         tick_net();
+#if !CONFIG_MUSE_BOARD_WXM_WG1200
+    } else if (s_current == s_weather_net) {
+        tick_weather_net();
+#endif
     } else if (s_current == s_wifi) {
         tick_wifi();
     } else if (s_current == s_hatch) {

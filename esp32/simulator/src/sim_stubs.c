@@ -324,6 +324,10 @@ int muse_link_wifi_proxy_get(const char *ssid, network_proxy_config_t *out)
 bool muse_link_wifi_proxy_set(const char *ssid, const network_proxy_config_t *proxy) { (void)ssid; (void)proxy; return false; }
 int muse_link_wifi_net_get(muse_wifi_net_t *out) { if (out) memset(out, 0, sizeof(*out)); return 0; }
 bool muse_link_wifi_net_set(const muse_wifi_net_t *net) { (void)net; return false; }
+void muse_link_weather_get(muse_weather_info_t *out) { if (out) memset(out, 0, sizeof(*out)); }
+bool muse_link_weather_set_city(const char *city) { (void)city; return false; }
+bool muse_link_weather_set_coords(double lat, double lon, const char *name) { (void)lat; (void)lon; (void)name; return false; }
+void muse_link_weather_refresh(void) {}
 bool network_proxy_valid(const network_proxy_config_t *proxy) { return proxy && proxy->type == NETWORK_PROXY_OFF; }
 void network_proxy_wipe(void *data, unsigned len) { memset(data, 0, len); }
 void muse_avatar_refresh(void) {}

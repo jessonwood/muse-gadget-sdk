@@ -101,7 +101,7 @@ if(CONFIG_MUSE_ENABLED)
         if(CONFIG_MUSE_GADGET_BLE_AUDIO)
             list(APPEND srcs "muse_icons.c")
         endif()
-        list(APPEND srcs "muse_home.c" "muse_type.c" "muse_touch.c"
+        list(APPEND srcs "muse_home.c" "muse_watchface.c" "muse_type.c" "muse_touch.c"
                          "muse_options_ui.c" "muse_menu.c" "muse_settings_ui.c" "muse_keypad.c")
         if(CONFIG_MUSE_GADGET_BLE_AUDIO)
             list(APPEND srcs "muse_passcode_ui.c")
@@ -164,6 +164,11 @@ if(CONFIG_MUSE_ENABLED)
         foreach(role time date title conn row label value small digit)
             list(APPEND srcs "fonts/type/muse_font_${role}_${type_px}.c")
         endforeach()
+    endif()
+    # Ensure the 63 px watch face clock font is linked on LVGL builds that
+    # don't already include the 466 px panel type set above.
+    if(NOT CONFIG_MUSE_UI_FREEINK AND NOT (type_px STREQUAL "466" AND CONFIG_MUSE_UI_PANEL_TYPE))
+        list(APPEND srcs "fonts/type/muse_font_time_466.c")
     endif()
     if(CONFIG_MUSE_PERF)
         list(APPEND srcs "muse_perf.c")

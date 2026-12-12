@@ -75,6 +75,8 @@
 #include "muse_mem.h"
 #include "muse_settings.h"
 #include "muse_state.h"
+#include "muse_weather.h"
+#include "sntp_sync.h"
 #if CONFIG_MUSE_REALTIME_VOICE
 #include "muse_voice_call.h"
 #endif
@@ -614,6 +616,10 @@ static const muse_link_ops_t s_ops = {
     .wifi_proxy_set = op_wifi_proxy_set,
     .wifi_net_get = op_wifi_net_get,
     .wifi_net_set = op_wifi_net_set,
+    .weather_get = muse_weather_get,
+    .weather_set_city = muse_weather_set_city,
+    .weather_set_coords = muse_weather_set_coords,
+    .weather_refresh = muse_weather_refresh,
 #if CONFIG_MUSE_SESSION_IMAGE
     .image_ask = session_image_ask,
     .image_status = session_image_status,
@@ -1218,6 +1224,8 @@ static bool glue_link_console(const char *line) {
 }
 
 void muse_glue_link_ready(void) {
+    sntp_sync_start();
+    muse_weather_start();
     xEventGroupSetBits(s_ready, BIT_LINK);
 }
 

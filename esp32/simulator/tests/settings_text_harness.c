@@ -70,6 +70,10 @@ int muse_link_wifi_proxy_get(const char *s, network_proxy_config_t *p) { (void)s
 bool muse_link_wifi_proxy_set(const char *s, const network_proxy_config_t *p) { (void)s; (void)p; abort(); }
 int muse_link_wifi_net_get(muse_wifi_net_t *n) { if (n) memset(n, 0, sizeof(*n)); return 0; }
 bool muse_link_wifi_net_set(const muse_wifi_net_t *n) { (void)n; abort(); }
+void muse_link_weather_get(muse_weather_info_t *o) { if (o) memset(o, 0, sizeof(*o)); }
+bool muse_link_weather_set_city(const char *c) { (void)c; abort(); }
+bool muse_link_weather_set_coords(double lat, double lon, const char *n) { (void)lat; (void)lon; (void)n; abort(); }
+void muse_link_weather_refresh(void) {}
 bool network_proxy_valid(const network_proxy_config_t *p) { (void)p; abort(); }
 void network_proxy_wipe(void *data, unsigned len) { memset(data, 0, len); }
 bool muse_settings_ble_on(void) { SWEEP_ONLY(); return true; }

@@ -78,6 +78,21 @@ typedef struct {
 } muse_wifi_net_t;
 
 typedef struct {
+    bool valid;
+    bool fetching;
+    float temp_c;
+    int weather_code;       /* Open-Meteo WMO code (0..99) */
+    int utc_offset_min;     /* UTC offset in minutes, e.g. +480 */
+    int64_t updated_us;     /* esp_timer_get_time() at last fetch */
+    char city[48];          /* display city name */
+    char config_city[48];   /* user configured city query, "" = auto IP */
+    char status[48];        /* brief status or error */
+    double lat;
+    double lon;
+    bool has_coords;
+} muse_weather_info_t;
+
+typedef struct {
     void (*wifi_status)(muse_wifi_status_t *out);
     void (*wifi_apply)(void);                     /* on/off or credentials changed */
     void (*wifi_get)(char *ssid, char *pass);     /* MUSE_SSID_MAX+1 / MUSE_PASS_MAX+1; pass may be NULL */
@@ -135,6 +150,10 @@ typedef struct {
     bool (*wifi_proxy_set)(const char *ssid, const network_proxy_config_t *proxy);
     int (*wifi_net_get)(muse_wifi_net_t *out);
     bool (*wifi_net_set)(const muse_wifi_net_t *net);
+    void (*weather_get)(muse_weather_info_t *out);
+    bool (*weather_set_city)(const char *city);
+    bool (*weather_set_coords)(double lat, double lon, const char *name);
+    void (*weather_refresh)(void);
     void (*wifi_forget)(const char *ssid);        /* one saved network; empty forgets them all */
     /* Developer > Tests > Ask Muse for an image (main/session_image.h); NULL
      * where the gadget has no such test. From the LVGL task. */
@@ -259,3 +278,9 @@ bool muse_link_wifi_proxy_set(const char *ssid, const network_proxy_config_t *pr
  * State: 0 saved, 1 saving, -2 last save failed. */
 int muse_link_wifi_net_get(muse_wifi_net_t *out);
 bool muse_link_wifi_net_set(const muse_wifi_net_t *net);
+
+/* Background Open-Meteo weather service. */
+void muse_link_weather_get(muse_weather_info_t *out);
+bool muse_link_weather_set_city(const char *city);
+bool muse_link_weather_set_coords(double lat, double lon, const char *name);
+void muse_link_weather_refresh(void);

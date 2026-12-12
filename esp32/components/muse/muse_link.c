@@ -530,3 +530,29 @@ bool muse_link_wifi_net_set(const muse_wifi_net_t *net)
 {
     return s_ops && s_ops->wifi_net_set && s_ops->wifi_net_set(net);
 }
+
+void muse_link_weather_get(muse_weather_info_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (s_ops && s_ops->weather_get) {
+        s_ops->weather_get(out);
+    }
+}
+
+bool muse_link_weather_set_city(const char *city)
+{
+    return s_ops && s_ops->weather_set_city && s_ops->weather_set_city(city);
+}
+
+bool muse_link_weather_set_coords(double lat, double lon, const char *name)
+{
+    return s_ops && s_ops->weather_set_coords && s_ops->weather_set_coords(lat, lon, name);
+}
+
+void muse_link_weather_refresh(void)
+{
+    if (s_ops && s_ops->weather_refresh) {
+        s_ops->weather_refresh();
+    }
+}

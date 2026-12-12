@@ -179,9 +179,68 @@ done:
     return true;
 }
 
+static bool weather_command(const char *line) {
+#if CONFIG_MUSE_ENABLED
+    if (!strcmp(line, "weather?")) {
+        muse_weather_info_t w;
+        muse_link_weather_get(&w);
+        cJSON *o = cJSON_CreateObject();
+        bool built = o
+            && cJSON_AddBoolToObject(o, "valid", w.valid)
+            && cJSON_AddBoolToObject(o, "fetching", w.fetching)
+            && cJSON_AddNumberToObject(o, "temp_c", w.temp_c)
+            && cJSON_AddNumberToObject(o, "code", w.weather_code)
+            && cJSON_AddNumberToObject(o, "tz_min", w.utc_offset_min)
+            && cJSON_AddStringToObject(o, "city", w.city)
+            && cJSON_AddStringToObject(o, "config_city", w.config_city)
+            && cJSON_AddNumberToObject(o, "lat", w.lat)
+            && cJSON_AddNumberToObject(o, "lon", w.lon)
+            && cJSON_AddStringToObject(o, "status", w.status);
+        char *text = built ? cJSON_PrintUnformatted(o) : NULL;
+        if (text) printf("@weather %s\n", text);
+        else printf("@weather error memory\n");
+        cJSON_free(text);
+        cJSON_Delete(o);
+        fflush(stdout);
+        return true;
+    }
+    if (!strcmp(line, "weather.refresh")) {
+        muse_link_weather_refresh();
+        printf("@weather refreshing\n");
+        fflush(stdout);
+        return true;
+    }
+    const char *prefix = "weather=";
+    if (strncmp(line, prefix, strlen(prefix))) return false;
+    cJSON *root = cJSON_Parse(line + strlen(prefix));
+    const char *res = "error invalid";
+    if (cJSON_IsObject(root)) {
+        const cJSON *jlat = cJSON_GetObjectItemCaseSensitive(root, "lat");
+        const cJSON *jlon = cJSON_GetObjectItemCaseSensitive(root, "lon");
+        const cJSON *jname = cJSON_GetObjectItemCaseSensitive(root, "name");
+        const cJSON *jcity = cJSON_GetObjectItemCaseSensitive(root, "city");
+        if (cJSON_IsNumber(jlat) && cJSON_IsNumber(jlon)) {
+            res = muse_link_weather_set_coords(jlat->valuedouble, jlon->valuedouble,
+                                               cJSON_IsString(jname) ? jname->valuestring : "")
+                  ? "saved" : "error invalid";
+        } else if (cJSON_IsString(jcity)) {
+            res = muse_link_weather_set_city(jcity->valuestring) ? "saved" : "error invalid";
+        }
+    }
+    cJSON_Delete(root);
+    printf("@weather %s\n", res);
+    fflush(stdout);
+    return true;
+#else
+    (void)line;
+    return false;
+#endif
+}
+
 bool sdk_token_console_command(const char *line) {
     if (proxy_command(line)) return true;
     if (net_command(line)) return true;
+    if (weather_command(line)) return true;
     if (!strcmp(line, "version")) {
         // The web flasher reads the version back before it says Done.
         printf("@version %s\n", esp_app_get_description()->version);

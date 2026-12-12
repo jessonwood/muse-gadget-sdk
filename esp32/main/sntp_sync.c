@@ -44,8 +44,12 @@ static void on_sntp_sync(struct timeval *tv) {
 void sntp_sync_start(void) {
     if (s_started) return;
     s_started = true;
+#if defined(CONFIG_LWIP_SNTP_MAX_SERVERS) && CONFIG_LWIP_SNTP_MAX_SERVERS >= 2
     esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG_MULTIPLE(
         2, ESP_SNTP_SERVER_LIST("ntp.aliyun.com", "pool.ntp.org"));
+#else
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("ntp.aliyun.com");
+#endif
     cfg.sync_cb = on_sntp_sync;
     esp_err_t err = esp_netif_sntp_init(&cfg);
     if (err != ESP_OK) {
